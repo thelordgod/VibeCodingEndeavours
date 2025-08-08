@@ -180,7 +180,21 @@
 
     // Draw events
     map.on(L.Draw.Event.CREATED, (e)=>{ const layer=e.layer; const id=nextFid('draw'); const gj=layer.toGeoJSON(); layer.feature={type:'Feature',properties:{__fid:id},geometry:gj.geometry}; drawnLayerGroup.addLayer(layer); layerByFid.set(id,layer); attachFeatureBehavior(layer,id); applyDefaultStyle(layer); rebuildTable(); clearSelection(); select(id); updateStatus('Feature drawn.'); });
-    map.on(L.Draw.Event.DELETED, (e)=>{ const removed=Object.values(e.layers._layers); removed.forEach(l=>{ const id=l._fid||l?.feature?.properties?.__fid; if(id){layerByFid.delete(id); selectedFids.delete(id);} }); rebuildTable(); updateSelCount(); updateStatus(`${removed.length} feature(s) deleted.`); });
+
+    // Robust delete for draw tool deletions
+    map.on(L.Draw.Event.DELETED, (e)=>{
+      const removedFids = [];
+      try {
+        e.layers.eachLayer(l=>{
+          const id = l._fid || l?.feature?.properties?.__fid;
+          if(id){ deleteFeatureByFid(id); removedFids.push(id); }
+        });
+      } catch {
+        const removed = Object.values(e.layers._layers||{});
+        removed.forEach(l=>{ const id=l._fid||l?.feature?.properties?.__fid; if(id){ deleteFeatureByFid(id); removedFids.push(id); } });
+      }
+      updateStatus(`${removedFids.length} feature(s) deleted.`);
+    });
 
     // Table & props helpers
     const tableBody = document.querySelector('#featTable tbody');
@@ -196,7 +210,25 @@
     function formatCell(v){ if(v===undefined) return ''; if(v===null) return '<span class="hint">null</span>'; if(typeof v==='number'||typeof v==='boolean') return String(v); return `<code class="tiny">${escapeHtml(String(v))}</code>`; }
 
     function buildPopupHtml(layer){ const fid=layer._fid||layer.feature?.properties?.__fid; const flat=getFlatProps(layer); const keys=Object.keys(flat).sort(); const rows=keys.length?keys.map(k=>`<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(String(flat[k]))}</td></tr>`).join(''):'<tr><td class="tiny" colspan="2"><em class="hint">No properties</em></td></tr>'; return `<div class=\"pop-head\"><div class=\"title\">Feature ${escapeHtml(String(fid||''))}</div><div class=\"spacer\"></div><button class=\"mini-btn\" data-action=\"delete\" data-fid=\"${fid}\">Delete</button></div><div class="tiny"><table><tbody>${rows}</tbody></table></div>`; }
-    function showPopupForLayer(layer,latlng){ const fid=layer._fid||layer.feature?.properties?.__fid; const html=buildPopupHtml(layer); let anchor=latlng; if(!anchor){ if(layer.getLatLng) anchor=layer.getLatLng(); else if(layer.getBounds) anchor=layer.getBounds().getCenter(); } currentPopupFid=fid; L.popup({autoPan:true,closeButton:true,className:'prop-popup',maxWidth:420,minWidth:260}).setLatLng(anchor).setContent(html).openOn(map); map.once('popupopen', (e)=>{ const el=e.popup.getElement(); const btn=el&&el.querySelector('[data-action="delete"]'); if(btn) btn.addEventListener('click', ()=>{ const f=btn.getAttribute('data-fid'); const lyr=layerByFid.get(f); if(lyr){lyr.remove(); layerByFid.delete(f); selectedFids.delete(f); map.closePopup(); rebuildTable(); updateSelCount(); updateStatus('Feature deleted.'); } }); }); }
+    function showPopupForLayer(layer,latlng){ const fid=layer._fid||layer.feature?.properties?.__fid; const html=buildPopupHtml(layer); let anchor=latlng; if(!anchor){ if(layer.getLatLng) anchor=layer.getLatLng(); else if(layer.getBounds) anchor=layer.getBounds().getCenter(); } currentPopupFid=fid; L.popup({autoPan:true,closeButton:true,className:'prop-popup',maxWidth:420,minWidth:260}).setLatLng(anchor).setContent(html).openOn(map); map.once('popupopen', (e)=>{ const el=e.popup.getElement(); const btn=el&&el.querySelector('[data-action="delete"]'); if(btn) btn.addEventListener('click', ()=>{ const f=btn.getAttribute('data-fid'); deleteFeatureByFid(f); map.closePopup(); }); }); }
+
+    // --- Robust deletion helpers ---
+    function removeLayerEverywhere(layer){
+      try{ layer.remove(); }catch{}
+      try{ if(drawnLayerGroup.hasLayer && drawnLayerGroup.hasLayer(layer)) drawnLayerGroup.removeLayer(layer); }catch{}
+      try{ inputLayerGroup.eachLayer(g=>{ if(g && g.hasLayer && g.hasLayer(layer)) g.removeLayer(layer); }); }catch{}
+    }
+    function deleteFeatureByFid(fid){
+      const layer = layerByFid.get(fid);
+      if(!layer) return;
+      removeLayerEverywhere(layer);
+      layerByFid.delete(fid);
+      selectedFids.delete(fid);
+      if(currentPopupFid===fid) currentPopupFid=null;
+      rebuildTable();
+      updateSelCount();
+      updateStatus('Feature deleted.');
+    }
 
     // Hit testing & layer stack
     function pointInRing(pt,ring){ let x=pt[0],y=pt[1],inside=false; for(let i=0,j=ring.length-1;i<ring.length;j=i++){ const xi=ring[i][0],yi=ring[i][1]; const xj=ring[j][0],yj=ring[j][1]; const intersect=((yi>y)!=(yj>y)) && (x < (xj-xi)*(y-yi)/(yj-yi)+xi); if(intersect) inside=!inside; } return inside; }
