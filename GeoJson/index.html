@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GeoJSON Paste & Draw – Single‑File Map App</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" />
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <style>
+    :root{--bg:#0f1221;--panel:#171a2b;--muted:#a9b0c6;--text:#e8ecff;--accent:#7aa2ff;--accent2:#ff8c47;--border:#2a2f47}
+    *{box-sizing:border-box}html,body{height:100%}body{margin:0;color:var(--text);background:linear-gradient(135deg,#0f1221,#0b0e18);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,Helvetica,Arial}
+    .app{height:100vh;display:grid;grid-template-columns:360px 1fr 420px;gap:10px;padding:10px}
+    .card{background:var(--panel);border:1px solid var(--border);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25);overflow:hidden;display:flex;flex-direction:column}
+    .card h2{margin:0;padding:14px 16px;border-bottom:1px solid var(--border);font-size:14px;letter-spacing:.4px;color:var(--muted);text-transform:uppercase}
+    .section{padding:12px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.stack{display:grid;gap:8px}
+    textarea,input[type=text],input[type=search],select{width:100%;background:#0c0f1c;color:var(--text);border:1px solid var(--border);border-radius:12px;padding:10px 12px;outline:none}
+    textarea{min-height:180px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace;font-size:12px}
+    button{appearance:none;border:1px solid var(--border);background:#0e1326;color:var(--text);padding:8px 12px;border-radius:12px;cursor:pointer;font-weight:600;transition:transform .05s ease,background .2s ease,border-color .2s ease;user-select:none}
+    button:hover{background:#101735;border-color:#394166}button:active{transform:translateY(1px)}
+    button.primary{background:#17214a;border-color:#25336d}button.accent{background:#1c243d;border-color:#2b3b7a;color:#cfe0ff}
+    #map{height:100%}.toolbar{display:flex;gap:8px;padding:8px;border-bottom:1px solid var(--border);align-items:center}.toolbar .spacer{flex:1}
+    .table-wrap{flex:1;overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}
+    thead th{position:sticky;top:0;background:#12162a;border-bottom:1px solid var(--border);text-align:left;padding:8px;color:var(--muted);font-weight:600}
+    tbody td{border-bottom:1px solid var(--border);padding:8px}tr.selected{background:rgba(122,162,255,.12)}
+    .footer{padding:8px 12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .prop-popup .leaflet-popup-content-wrapper{background:#fff;color:#111827;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    .prop-popup .leaflet-popup-tip{background:#fff}
+    .prop-popup .leaflet-popup-content{margin:0;padding:8px 0;max-height:320px;overflow:auto}
+    .prop-popup table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+    .prop-popup th,.prop-popup td{padding:6px 10px;border-bottom:1px solid #eceff5}
+    .prop-popup th{width:42%;background:#f7f9fc;color:#475569;font-weight:600;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .prop-popup td{color:#0f172a;word-break:break-word}
+    .prop-popup tr:last-child th,.prop-popup tr:last-child td{border-bottom:none}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card" id="inputCard">
+      <h2>Input & Import</h2>
+      <div class="section stack">
+        <label class="tiny">Paste your GeoJSON (FeatureCollection or Feature)</label>
+        <textarea id="geojsonText" placeholder='{"type":"FeatureCollection","features":[...]}'></textarea>
+        <div class="row">
+          <button class="primary" id="loadBtn">Load GeoJSON</button>
+          <button id="clearBtn">Clear Map</button>
+          <div class="spacer"></div>
+          <input type="file" id="fileInput" accept=".json,.geojson" />
+        </div>
+      </div>
+      <div class="section stack">
+        <div class="row">
+          <button id="zoomAllBtn">Zoom to All</button>
+          <button id="zoomSelBtn">Zoom to Selected</button>
+          <button id="deselectBtn">Deselect All</button>
+        </div>
+        <div class="row">Selected: <span id="selCount">0</span></div>
+      </div>
+      <div class="section stack">
+        <label class="tiny">Search</label>
+        <input type="search" id="searchBox" placeholder="Filter by id/type/property value…" />
+      </div>
+      <div class="section stack">
+        <label class="tiny">Color by property</label>
+        <div class="row">
+          <input type="text" id="styleProp" placeholder="e.g. featureType" />
+          <button id="applyStyleBtn">Apply</button>
+          <button id="resetStyleBtn">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="mapCard">
+      <div class="toolbar">
+        <strong>Map</strong>
+        <div class="spacer"></div>
+      </div>
+      <div id="map"></div>
+      <div class="footer tiny"><span id="status"></span></div>
+    </div>
+
+    <div class="card" id="tableCard">
+      <h2>Features & Properties</h2>
+      <div class="table-wrap">
+        <table id="featTable">
+          <thead>
+            <tr id="tableHead"><th style="width:32px"></th><th>FID</th><th>Type</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="footer">
+        <button id="exportAllBtn">Export All</button>
+        <button id="exportSelBtn">Export Selected</button>
+        <div class="spacer"></div>
+        <button id="copyBtn">Copy</button>
+        <button id="downloadBtn">Download</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Map setup
+    const map = L.map('map', { preferCanvas:true }).setView([20,0], 2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution:'&copy; OpenStreetMap' }).addTo(map);
+    const inputLayerGroup = L.layerGroup().addTo(map);
+    const drawnLayerGroup = new L.FeatureGroup().addTo(map);
+
+    const drawControl = new L.Control.Draw({ position:'topleft', draw:{ polygon:{allowIntersection:false, showArea:true}, polyline:true, rectangle:true, circle:false, circlemarker:false, marker:true }, edit:{ featureGroup: drawnLayerGroup }});
+    map.addControl(drawControl);
+
+    // State
+    let fidCounter = 1;
+    const layerByFid = new Map();
+    const selectedFids = new Set();
+    let currentPopupFid = null;
+
+    const DEFAULT_STYLE = { color:'#7aa2ff', weight:2, fillOpacity:0.2 };
+    const SELECTED_STYLE = { color:'#ff8c47', weight:4, fillOpacity:0.35 };
+
+    function nextFid(prefix){ return `${prefix}-${fidCounter++}`; }
+    function toCircleMarker(feature,latlng){ return L.circleMarker(latlng,{radius:6,color:DEFAULT_STYLE.color,weight:2,fillOpacity:0.6}); }
+
+    function applyDefaultStyle(layer){ const c = layer?.feature?.properties?.__color || DEFAULT_STYLE.color; if(layer.setStyle) layer.setStyle({color:c, fillColor:c, weight:2, fillOpacity:0.2}); if(layer.setRadius && layer instanceof L.CircleMarker) layer.setRadius(6); }
+    function applySelectedStyle(layer){ if(layer.setStyle) layer.setStyle(SELECTED_STYLE); if(layer.setRadius && layer instanceof L.CircleMarker) layer.setRadius(10); }
+
+    // Always drill to the smallest unselected feature under the cursor (Option A)
+    function attachFeatureBehavior(layer, fid){
+      layer._fid = fid;
+      layer.on('click', (e)=>{
+        if (L && L.DomEvent && L.DomEvent.stop) L.DomEvent.stop(e);
+        const additive = e.originalEvent && (e.originalEvent.ctrlKey || e.originalEvent.metaKey);
+
+        // Hit-test stack at cursor (small -> big)
+        const stack = layersAtPoint(e.latlng, { order:'smallToBig' });
+        if (!stack.length) { updateStatus(); return; }
+        const getId = l => l.feature?.properties?.__fid || l._fid;
+        const smallest = stack[0];
+
+        if (additive) {
+          // Toggle the smallest item beneath the cursor
+          const sid = getId(smallest);
+          if (selectedFids.has(sid)) { deselect(sid); map.closePopup(); }
+          else { select(sid); showPopupForLayer(smallest, e.latlng); }
+          updateStatus();
+          return;
+        }
+
+        // Non‑modifier: always pick the smallest UNSELECTED feature here
+        const target = stack.find(l => !selectedFids.has(getId(l)));
+        if (target) {
+          clearSelection();
+          select(getId(target));
+          showPopupForLayer(target, e.latlng);
+        } else {
+          // If everything here is selected, toggle the smallest off
+          const sid = getId(smallest);
+          deselect(sid);
+          map.closePopup();
+        }
+        updateStatus();
+      });
+    }
+
+    function select(fid){ const layer = layerByFid.get(fid); if(!layer) return; selectedFids.add(fid); layer.bringToFront?.(); applySelectedStyle(layer); markRowSelected(fid,true); refreshPropView(); updateSelCount(); }
+    function deselect(fid){ const layer = layerByFid.get(fid); if(!layer) return; selectedFids.delete(fid); applyDefaultStyle(layer); layer.bringToBack?.(); markRowSelected(fid,false); refreshPropView(); updateSelCount(); }
+    function clearSelection(){ [...selectedFids].forEach(deselect); }
+
+    function addGeoJSONToMap(geojson, source='src'){
+      const fc = normalizeToFeatureCollection(geojson);
+      const group = L.featureGroup();
+      L.geoJSON(fc, { pointToLayer:toCircleMarker, onEachFeature:(f,l)=>{ if(!l.feature) l.feature=f; const id = nextFid(source); l.feature.properties||(l.feature.properties={}); l.feature.properties.__fid=id; layerByFid.set(id,l); attachFeatureBehavior(l,id); applyDefaultStyle(l); group.addLayer(l); } });
+      inputLayerGroup.addLayer(group);
+      try{ map.fitBounds(group.getBounds(), {padding:[24,24]}); }catch{}
+      rebuildTable(); updateStatus(`${fc.features.length} feature(s) loaded.`);
+    }
+
+    function normalizeToFeatureCollection(g){ if(!g) throw new Error('empty'); if(g.type==='FeatureCollection') return g; if(g.type==='Feature') return {type:'FeatureCollection',features:[g]}; return {type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:g}]}; }
+
+    // Draw events
+    map.on(L.Draw.Event.CREATED, (e)=>{ const layer=e.layer; const id=nextFid('draw'); const gj=layer.toGeoJSON(); layer.feature={type:'Feature',properties:{__fid:id},geometry:gj.geometry}; drawnLayerGroup.addLayer(layer); layerByFid.set(id,layer); attachFeatureBehavior(layer,id); applyDefaultStyle(layer); rebuildTable(); clearSelection(); select(id); updateStatus('Feature drawn.'); });
+    map.on(L.Draw.Event.DELETED, (e)=>{ const removed=Object.values(e.layers._layers); removed.forEach(l=>{ const id=l._fid||l?.feature?.properties?.__fid; if(id){layerByFid.delete(id); selectedFids.delete(id);} }); rebuildTable(); updateSelCount(); updateStatus(`${removed.length} feature(s) deleted.`); });
+
+    // Table & props helpers
+    const tableBody = document.querySelector('#featTable tbody');
+    function tryParseJson(v){ if(typeof v==='string'){ const s=v.trim(); if((s.startsWith('{')&&s.endsWith('}'))||(s.startsWith('[')&&s.endsWith(']'))){ try{return JSON.parse(s);}catch{} } } return v; }
+    function flattenObject(obj){ const out={}; const isPlain=v=>Object.prototype.toString.call(v)==='[object Object]'; function step(val,p){ if(isPlain(val)){ for(const[k,v] of Object.entries(val)) step(v,p?`${p}.${k}`:k);} else if(Array.isArray(val)){ out[p]=val.every(x=>typeof x!=='object'||x===null)?val.join(', '):JSON.stringify(val);} else { out[p]=val; } } step(obj,''); return out; }
+    function getFlatProps(layer){ const feat=layer.feature||layer.toGeoJSON(); const base={...(feat?.properties||{})}; delete base.__fid; const parsed={}; for(const[k,v] of Object.entries(base)) parsed[k]=tryParseJson(v); return flattenObject(parsed); }
+    function computeColumns(){ const set=new Set(); for(const l of allLayers()){ const flat=getFlatProps(l); Object.keys(flat).forEach(k=>set.add(k)); } return [...set].sort(); }
+
+    function colorFromString(s){ let h=0; for(let i=0;i<s.length;i++) h=(h*31 + s.charCodeAt(i))>>>0; const hue=h%360; return `hsl(${hue},65%,50%)`; }
+    function applyStyleByProperty(prop){ for(const l of allLayers()){ const id=l.feature?.properties?.__fid||l._fid; const props=l.feature?.properties||{}; const val=props[prop]==null?null:String(props[prop]); const c=val==null?DEFAULT_STYLE.color:colorFromString(val); props.__color=c; l.feature.properties=props; if(!selectedFids.has(id)) applyDefaultStyle(l);} updateStatus(`Colored by "${prop}"`); }
+    function resetStyle(){ for(const l of allLayers()){ if(l.feature?.properties) delete l.feature.properties.__color; const id=l.feature?.properties?.__fid||l._fid; if(!selectedFids.has(id)) applyDefaultStyle(l);} updateStatus('Reset colors.'); }
+
+    function formatCell(v){ if(v===undefined) return ''; if(v===null) return '<span class="hint">null</span>'; if(typeof v==='number'||typeof v==='boolean') return String(v); return `<code class="tiny">${escapeHtml(String(v))}</code>`; }
+
+    function buildPopupHtml(layer){ const fid=layer._fid||layer.feature?.properties?.__fid; const flat=getFlatProps(layer); const keys=Object.keys(flat).sort(); const rows=keys.length?keys.map(k=>`<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(String(flat[k]))}</td></tr>`).join(''):'<tr><td class="tiny" colspan="2"><em class="hint">No properties</em></td></tr>'; return `<div class=\"pop-head\"><div class=\"title\">Feature ${escapeHtml(String(fid||''))}</div><div class=\"spacer\"></div><button class=\"mini-btn\" data-action=\"delete\" data-fid=\"${fid}\">Delete</button></div><div class="tiny"><table><tbody>${rows}</tbody></table></div>`; }
+    function showPopupForLayer(layer,latlng){ const fid=layer._fid||layer.feature?.properties?.__fid; const html=buildPopupHtml(layer); let anchor=latlng; if(!anchor){ if(layer.getLatLng) anchor=layer.getLatLng(); else if(layer.getBounds) anchor=layer.getBounds().getCenter(); } currentPopupFid=fid; L.popup({autoPan:true,closeButton:true,className:'prop-popup',maxWidth:420,minWidth:260}).setLatLng(anchor).setContent(html).openOn(map); map.once('popupopen', (e)=>{ const el=e.popup.getElement(); const btn=el&&el.querySelector('[data-action="delete"]'); if(btn) btn.addEventListener('click', ()=>{ const f=btn.getAttribute('data-fid'); const lyr=layerByFid.get(f); if(lyr){lyr.remove(); layerByFid.delete(f); selectedFids.delete(f); map.closePopup(); rebuildTable(); updateSelCount(); updateStatus('Feature deleted.'); } }); }); }
+
+    // Hit testing & layer stack
+    function pointInRing(pt,ring){ let x=pt[0],y=pt[1],inside=false; for(let i=0,j=ring.length-1;i<ring.length;j=i++){ const xi=ring[i][0],yi=ring[i][1]; const xj=ring[j][0],yj=ring[j][1]; const intersect=((yi>y)!=(yj>y)) && (x < (xj-xi)*(y-yi)/(yj-yi)+xi); if(intersect) inside=!inside; } return inside; }
+    function polyContains(rings,pt){ if(!rings||!rings.length) return false; if(!pointInRing(pt,rings[0])) return false; for(let i=1;i<rings.length;i++) if(pointInRing(pt,rings[i])) return false; return true; }
+    function geomContainsLatLng(geom,latlng){ const pt=[latlng.lng, latlng.lat]; if(geom.type==='Polygon') return polyContains(geom.coordinates, pt); if(geom.type==='MultiPolygon') return geom.coordinates.some(r=>polyContains(r, pt)); return false; }
+
+    function layersAtPoint(latlng, {order='bigToSmall'}={}){
+      const p = map.latLngToLayerPoint(latlng);
+      const cands = [];
+      for(const l of allLayers()){
+        const fid = l.feature?.properties?.__fid || l._fid; if(!fid) continue;
+        let hit=false;
+        try{
+          if(l._containsPoint) hit = l._containsPoint(p); else {
+            const gj=l.toGeoJSON(); const g=gj.geometry; if(!g) continue;
+            if(g.type==='Polygon'||g.type==='MultiPolygon') hit = geomContainsLatLng(g, latlng);
+            else if(g.type==='Point'){ const q=map.latLngToLayerPoint(l.getLatLng()); hit = Math.hypot(p.x-q.x,p.y-q.y) <= 10; }
+          }
+        }catch{}
+        if(!hit) continue;
+        let score=0; const b=l.getBounds?.(); if(b) score=Math.abs((b.getEast()-b.getWest())*(b.getNorth()-b.getSouth()));
+        cands.push({layer:l, score});
+      }
+      if(!cands.length) return [];
+      cands.sort((a,b)=> (order==='smallToBig' ? a.score - b.score : b.score - a.score));
+      return cands.map(x=>x.layer);
+    }
+
+    function rebuildTable(){ const layers=allLayers(); const q=(document.getElementById('searchBox').value||'').trim().toLowerCase(); const cols=computeColumns(); const headRow=document.querySelector('#featTable thead #tableHead'); if(headRow) headRow.innerHTML='<th style="width:32px"></th><th>FID</th><th>Type</th>'+cols.map(c=>`<th>${escapeHtml(c)}</th>`).join(''); const rows=[]; for(const layer of layers){ const feature=layer.feature||layer.toGeoJSON(); const fid=feature?.properties?.__fid||layer._fid; if(!fid) continue; const type=(feature.geometry?.type)||'Unknown'; const flat=getFlatProps(layer); if(q){ const hay=`${fid} ${type} ${JSON.stringify(flat)}`.toLowerCase(); if(!hay.includes(q)) continue; } const cells=cols.map(c=>`<td>${formatCell(flat[c])}</td>`).join(''); rows.push(`<tr data-fid="${fid}" class="${selectedFids.has(fid)?'selected':''}"><td><input type="checkbox" ${selectedFids.has(fid)?'checked':''} data-fid="${fid}"/></td><td><span class="tiny">${fid}</span></td><td>${type}</td>${cells}</tr>`);} document.querySelector('#featTable tbody').innerHTML=rows.join(''); }
+    function markRowSelected(fid,on){ const row=document.querySelector(`#featTable tbody tr[data-fid="${fid}"]`); if(row){ row.classList.toggle('selected',!!on); const cb=row.querySelector('input[type="checkbox"]'); if(cb) cb.checked=!!on; } }
+
+    document.querySelector('#featTable tbody').addEventListener('click',(e)=>{ const row=e.target.closest('tr[data-fid]'); if(!row) return; const fid=row.getAttribute('data-fid'); const additive=e.ctrlKey||e.metaKey||(e.target?.type==='checkbox'); const isSel=selectedFids.has(fid); if(additive){ if(isSel) deselect(fid); else select(fid);} else { clearSelection(); select(fid);} const layer=layerByFid.get(fid); if(layer) showPopupForLayer(layer); updateStatus(); });
+
+    document.getElementById('applyStyleBtn').onclick = ()=>{ const prop=(document.getElementById('styleProp').value||'').trim(); if(!prop) return alert('Enter property'); applyStyleByProperty(prop); };
+    document.getElementById('resetStyleBtn').onclick = ()=> resetStyle();
+
+    document.getElementById('loadBtn').onclick = ()=>{ const t=document.getElementById('geojsonText').value.trim(); if(!t) return alert('Paste GeoJSON'); try{ addGeoJSONToMap(JSON.parse(t),'src'); }catch(e){ alert('Invalid JSON: '+e.message);} };
+    document.getElementById('fileInput').addEventListener('change', async (e)=>{ const f=e.target.files[0]; if(!f) return; const t=await f.text(); try{ addGeoJSONToMap(JSON.parse(t),'file'); }catch(err){ alert('Invalid JSON in file: '+err.message);} e.target.value=''; });
+    document.getElementById('clearBtn').onclick = ()=>{ inputLayerGroup.clearLayers(); drawnLayerGroup.clearLayers(); layerByFid.clear(); clearSelection(); fidCounter=1; rebuildTable(); updateStatus('Cleared.'); };
+    document.getElementById('zoomAllBtn').onclick = ()=>{ const group=L.featureGroup(allLayers()); try{ map.fitBounds(group.getBounds(),{padding:[24,24]}); }catch{} };
+    document.getElementById('zoomSelBtn').onclick = ()=>{ const layers=[...selectedFids].map(id=>layerByFid.get(id)).filter(Boolean); if(!layers.length) return alert('Select features first'); const group=L.featureGroup(layers); try{ map.fitBounds(group.getBounds(),{padding:[24,24]}); }catch{} };
+    document.getElementById('deselectBtn').onclick = clearSelection;
+
+    function allLayers(){ const a=[]; inputLayerGroup.eachLayer(g=> g.eachLayer?.(l=>a.push(l))); drawnLayerGroup.eachLayer(l=>a.push(l)); return a; }
+    function collectFeatures({onlySelected=false}={}){ const layers=onlySelected?[...selectedFids].map(id=>layerByFid.get(id)).filter(Boolean):allLayers(); const features=layers.map(l=>{ const gj=l.toGeoJSON(); const props={...(l.feature?.properties||{})}; delete props.__fid; return {type:'Feature', properties:props, geometry:gj.geometry}; }); return {type:'FeatureCollection', features}; }
+
+    map.on('click', (e)=>{ if(!e.originalEvent.defaultPrevented){ clearSelection(); map.closePopup(); updateStatus(); } });
+    map.on('popupclose', ()=>{ if(currentPopupFid){ const id=currentPopupFid; currentPopupFid=null; if(selectedFids.has(id)) deselect(id); } });
+
+    function updateStatus(msg){ const n=allLayers().length, sel=selectedFids.size; document.getElementById('status').textContent = msg || `${n} feature(s) • ${sel} selected`; }
+    function updateSelCount(){ document.getElementById('selCount').textContent = String(selectedFids.size); }
+    function escapeHtml(s){ return s.replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c])); }
+
+    // Demo data
+    document.getElementById('geojsonText').value = JSON.stringify({ type:'FeatureCollection', features:[
+      { type:'Feature', properties:{ name:'A point', featureType:'poi', meta:'{"owner":"city"}' }, geometry:{ type:'Point', coordinates:[24.105,56.949] } },
+      { type:'Feature', properties:{ name:'A line', featureType:'road' }, geometry:{ type:'LineString', coordinates:[[24.1,56.95],[24.15,56.96]] } },
+      { type:'Feature', properties:{ name:'A polygon', featureType:'parcel', details:{ zone:'res', floors:2 } }, geometry:{ type:'Polygon', coordinates:[[[24.05,56.94],[24.16,56.94],[24.16,56.99],[24.05,56.99],[24.05,56.94]]] } },
+      { type:'Feature', properties:{ name:'Container polygon', featureType:'restriction' }, geometry:{ type:'Polygon', coordinates:[[[24.00,56.92],[24.20,56.92],[24.20,57.01],[24.00,57.01],[24.00,56.92]]] } },
+      { type:'Feature', properties:{ name:'Inner restriction', featureType:'restriction' }, geometry:{ type:'Polygon', coordinates:[[[24.085,56.955],[24.095,56.955],[24.095,56.965],[24.085,56.965],[24.085,56.955]]] } },
+      { type:'Feature', properties:{ name:'Inner POI', featureType:'poi' }, geometry:{ type:'Point', coordinates:[24.09,56.96] } },
+      { type:'Feature', properties:{ name:'Crossing line', featureType:'road' }, geometry:{ type:'LineString', coordinates:[[24.02,56.93],[24.18,56.995]] } }
+    ] }, null, 2);
+
+    try{ addGeoJSONToMap(JSON.parse(document.getElementById('geojsonText').value)); }catch{}
+
+    function refreshPropView(){ const fid=[...selectedFids][0]; const el=document.getElementById('propView'); if(!el) return; if(!fid){ el.textContent='(none selected)'; return; } const layer=layerByFid.get(fid); const props={...(layer?.feature?.properties||{})}; delete props.__fid; el.textContent=JSON.stringify(props,null,2); }
+
+    document.getElementById('exportAllBtn').onclick = ()=>{ const fc=collectFeatures(); const text=JSON.stringify(fc,null,2); navigator.clipboard.writeText(text); updateStatus('Copied all to clipboard.'); };
+    document.getElementById('exportSelBtn').onclick = ()=>{ const fc=collectFeatures({onlySelected:true}); const text=JSON.stringify(fc,null,2); navigator.clipboard.writeText(text); updateStatus('Copied selected to clipboard.'); };
+    document.getElementById('copyBtn').onclick = ()=>{ const fc=collectFeatures(); const text=JSON.stringify(fc,null,2); navigator.clipboard.writeText(text); updateStatus('Copied to clipboard.'); };
+    document.getElementById('downloadBtn').onclick = ()=>{ const text=JSON.stringify(collectFeatures(),null,2); const blob=new Blob([text],{type:'application/geo+json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='export.geojson'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),1000); };
+  </script>
+</body>
+</html>
